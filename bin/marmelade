@@ -1,0 +1,140 @@
+#!/bin/bash
+
+# --- Progress bar / spinner ---
+progress_bar() {
+    local message="$1"
+    local steps=${2:-10}   # number of units
+    local delay=${3:-0.1}  # animation speed
+    local spin='-\|/'
+
+    local i j s
+    echo -n "$message |"
+
+    for ((i=1; i<=steps; i++)); do
+        for s in $(seq 0 3); do
+            printf "\r$message |"
+            # previous blocks
+            for ((j=1;j<i;j++)); do
+                printf "[⧯]"
+            done
+            # current block spinning
+            printf "[%s]" "${spin:s:1}"
+            # remaining empty blocks
+            for ((j=i+1;j<=steps;j++)); do
+                printf "[ ]"
+            done
+            sleep $delay
+        done
+    done
+
+    # final line with all blocks done
+    printf "\r$message |"
+    for ((i=1;i<=steps;i++)); do
+        printf "[⧯]"
+    done
+    echo " Done!"
+}
+
+# --- Command and target ---
+COMMAND=$1
+TARGET=$2
+
+# --- Resolve symlink (symlink-safe) ---
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+    DIR="$(cd -P "$(dirname "$SOURCE")" &>/dev/null && pwd)"
+    SOURCE="$(readlink "$SOURCE")"
+    [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" &>/dev/null && pwd)"
+
+# --- Config files ---
+DEFAULT_CONFIG="$SCRIPT_DIR/../config/default.conf"
+USER_CONFIG="$HOME/.config/marmelade/config.conf"
+
+# --- HELP ---
+if [[ "$COMMAND" == "-h" ]]; then
+    echo "Marmelade usage:"
+    echo "  marmelade -o <key>   Open shortcut (yt, git, etc.)"
+    echo "  marmelade -l         List available shortcuts"
+    echo "  marmelade -r         Refresh script cache"
+    echo "  marmelade -h         Help"
+    echo "  marmelade -d         Dependencies Check"
+    exit
+fi
+
+# --- LIST SHORTCUTS ---
+if [[ "$COMMAND" == "-l" ]]; then
+    if [[ -f "$DEFAULT_CONFIG" ]]; then
+        echo "Available shortcuts:"
+        cut -d '=' -f1 "$DEFAULT_CONFIG"
+    else
+        echo "No config file found!"
+    fi
+    exit
+fi
+
+# --- REFRESH ---
+if [[ "$COMMAND" == "-r" ]]; then
+    progress_bar "Refreshing Marmelade" 8 0.02
+    chmod +x "$SCRIPT_DIR/marmelade"
+    hash -r
+    exit
+fi
+
+# --- OPEN ---
+if [[ "$COMMAND" == "-o" ]]; then
+    if [[ -z "$TARGET" ]]; then
+        echo "No target provided. Use: marmelade -o <key>"
+        exit
+    fi
+
+    # --- Delete user config and replace from repo default ---
+    if [[ -f "$USER_CONFIG" ]]; then
+        rm "$USER_CONFIG"
+    fi
+    mkdir -p "$(dirname "$USER_CONFIG")"
+    cp "$DEFAULT_CONFIG" "$USER_CONFIG"
+
+    # --- Spotify special case ---
+    if [[ "$TARGET" == "sp" ]]; then
+        progress_bar "Opening Spotify" 8 0.05
+        flatpak run com.spotify.Client >/dev/null 2>&1 &
+        exit
+    fi
+
+    # --- Lookup target in config ---
+    if [[ -f "$USER_CONFIG" ]]; then
+        URL=$(grep -E "^${TARGET}=" "$USER_CONFIG" | head -n1 | cut -d '=' -f2-)
+        if [[ -n "$URL" ]]; then
+            progress_bar "Opening $TARGET" 10 0.05
+            xdg-open "$URL" >/dev/null 2>&1 &
+        else
+            echo "Unknown target: $TARGET"
+        fi
+    else
+        echo "Config file missing!"
+    fi
+    exit
+fi
+
+# --- DEPENDENCY CHECK ---
+if [[ "$COMMAND" == "-d" || "$COMMAND" == "--deps" ]]; then
+    echo "Checking dependencies..."
+
+    deps=(xdg-open flatpak)
+    for dep in "${deps[@]}"; do
+        if command -v "$dep" >/dev/null 2>&1; then
+            echo "✔ $dep found"
+        else
+            echo "✘ $dep missing"
+        fi
+    done
+
+    echo "Done!"
+    exit
+fi
+
+# --- UNKNOWN COMMAND ---
+echo "Unknown command: $COMMAND"
+echo "Use 'marmelade -h' for help."
